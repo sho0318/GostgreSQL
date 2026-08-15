@@ -100,3 +100,33 @@ func (dm *DiskManager) NumRecords() (int, error) {
 	}
 	return int(info.Size()/RecordSize), nil
 }
+
+// ページをディスクから読み込む
+func (dm *DiskManager) ReadPage(pageID PageID) (*Page, error) {
+	page := &Page{ID: pageID}
+
+	offset := int64(pageID) * PageSize
+	_, err := dm.file.Seek(offset, 0)
+	if err != nil {
+		return nil, err
+	}
+
+	_, err = dm.file.Read(page.Data[:])
+	if err != nil && err != io.EOF {
+		return nil, err
+	}
+
+	return page, nil
+}
+
+// ページをディスクに書き出す
+func (dm *DiskManager) WritePage(page *Page) error {
+	offset := int64(page.ID) * PageSize
+	_, err := dm.file.Seek(offset, 0)
+	if err != nil {
+		return err
+	}
+
+	_, err = dm.file.Write(page.Data[:])
+	return err
+}
