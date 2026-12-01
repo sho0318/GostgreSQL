@@ -7,6 +7,7 @@ import (
 var (
 	ErrPagePinned = errors.New("cannot evict page: all pages are pinned")
 	ErrPageNotFound = errors.New("page not found in buffer pool")
+	ErrPageNotPinned = errors.New("page is not pinned")
 )
 
 type FrameID int
@@ -59,6 +60,15 @@ func (bpm *BufferPoolManager) FetchPage(pageID PageID) (*Page, error) {
 		return nil, err
 	}
 
+	if err := bpm.assignPageToFrame(page); err != nil {
+		return nil, err
+	}
+
+	return page, nil
+}
+
+// ページをFrameに割り当てる
+func (bpm *BufferPoolManager) assignPageToFrame(page *Page) error {
 	frame := &Frame{
 		page: page,
 		pinCount: 1,
@@ -71,16 +81,12 @@ func (bpm *BufferPoolManager) FetchPage(pageID PageID) (*Page, error) {
 		bpm.freeFrameIDs = bpm.freeFrameIDs[1:]
 
 		bpm.frames[freeFrameID] = frame
-		bpm.pageTable[pageID] = freeFrameID
+		bpm.pageTable[page.ID] = freeFrameID
 
-		return page, nil
+		return nil
 	}
 
-	if err := bpm.EvictFrame(page.ID, frame); err != nil {
-		return nil, err
-	}
-
-	return page, nil
+	return bpm.EvictFrame(page.ID, frame)
 }
 
 // pinCount == 0 のページを追い出し入れ替える
@@ -118,6 +124,10 @@ func (bpm *BufferPoolManager) UnpinPage(pageID PageID, isDirty bool) error {
 		return err
 	}
 
+	if frame.pinCount == 0 {
+		return ErrPageNotPinned
+	}
+
 	frame.pinCount--
 	frame.isDirty = frame.isDirty || isDirty
 
@@ -150,4 +160,23 @@ func (bpm *BufferPoolManager) getFrameByPageID(pageID PageID) (*Frame, error) {
 	frame := bpm.frames[frameID]
 
 	return frame, nil
+}
+
+// 新しいページを作成する
+func (bpm *BufferPoolManager) NewPage() (*Page, error) {
+	pageID, err := bpm.diskManager.AllocatePage()
+	if err != nil {
+		return nil, err
+	}
+	page := NewPage(pageID)
+
+	// ページヘッダーの修正
+
+	err = bpm.assignPageToFrame(page)
+	if err != nil {
+		return nil, err
+	}
+	bpm.UnpinPage(page.ID, true)
+
+	return page, nil
 }

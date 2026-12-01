@@ -7,8 +7,8 @@ import (
 
 const (
 	PageSize = 4096
-	HeaderSize = 4
-	SlotSize = 4
+	PageHeaderSize = 9
+	PageSlotSize = 4
 )
 
 var (
@@ -26,6 +26,8 @@ type Page struct {
 type PageHeader struct {
 	NumSlots         uint16
 	FreeSpacePointer uint16
+	HasNextPage      bool
+	NextPageID       PageID
 }
 
 type Slot struct {
@@ -41,6 +43,8 @@ func NewPage(id PageID) *Page {
 	page.SetHeader(PageHeader{
 		NumSlots: 0,
 		FreeSpacePointer: PageSize,
+		HasNextPage: false,
+		NextPageID: 0,
 	})
 	return page
 }
@@ -49,11 +53,11 @@ func NewPage(id PageID) *Page {
 func (p *Page) AddTuple(data []byte) (uint16, error) {
 	header := p.GetHeader()
 
-	usedSize := HeaderSize + header.NumSlots * SlotSize + PageSize - header.FreeSpacePointer
+	usedSize := PageHeaderSize + header.NumSlots * PageSlotSize + PageSize - header.FreeSpacePointer
 	freeSpaceSize := uint16(PageSize - usedSize)
-	needSpaceSize := uint16(SlotSize + len(data))
+	needSpaceSize := PageSlotSize + len(data)
 
-	if freeSpaceSize < needSpaceSize {
+	if int(freeSpaceSize) < needSpaceSize {
 		return 0, ErrPageFull
 	}
 
@@ -92,19 +96,32 @@ func (p *Page) GetTuple(slotId uint16) ([]byte, error) {
 
 
 func (p *Page) GetHeader() PageHeader {
+	hasNextPage := false
+	if p.Data[4] == 1 {
+		hasNextPage = true
+	}
+
 	return PageHeader{
 		NumSlots: binary.BigEndian.Uint16(p.Data[0:2]),
 		FreeSpacePointer: binary.BigEndian.Uint16(p.Data[2:4]),
+		HasNextPage: hasNextPage,
+		NextPageID: PageID(binary.BigEndian.Uint32(p.Data[5:9])),
 	}
 }
 
 func (p *Page) SetHeader(h PageHeader) {
 	binary.BigEndian.PutUint16(p.Data[0:2], h.NumSlots)
 	binary.BigEndian.PutUint16(p.Data[2:4], h.FreeSpacePointer)
+	hasNextPage := byte(0)
+	if h.HasNextPage {
+		hasNextPage = 1
+	}
+	p.Data[4] = hasNextPage
+	binary.BigEndian.PutUint32(p.Data[5:9], uint32(h.NextPageID))
 }
 
 func (p *Page) GetSlot(slotID uint16) Slot {
-	offset := HeaderSize + slotID * SlotSize
+	offset := PageHeaderSize + slotID * PageSlotSize
 	return Slot{
 		Offset: binary.BigEndian.Uint16(p.Data[offset:offset+2]),
 		Length: binary.BigEndian.Uint16(p.Data[offset+2:offset+4]),
@@ -112,13 +129,15 @@ func (p *Page) GetSlot(slotID uint16) Slot {
 }
 
 func (p *Page) SetSlot(slotID uint16, slot Slot) {
-	offset := HeaderSize + slotID * SlotSize
+	offset := PageHeaderSize + slotID * PageSlotSize
 	binary.BigEndian.PutUint16(p.Data[offset:offset+2], slot.Offset)
 	binary.BigEndian.PutUint16(p.Data[offset+2:offset+4], slot.Length)
 }
 
 func (p *Page) GetData(slot Slot) []byte {
-	return p.Data[slot.Offset:slot.Offset+slot.Length]
+	data := make([]byte, slot.Length)
+	copy(data, p.Data[slot.Offset:slot.Offset+slot.Length])
+	return data
 }
 
 func (p *Page) SetData(slot Slot, data []byte) {

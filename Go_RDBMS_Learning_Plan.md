@@ -1,153 +1,112 @@
-# Go言語による自作RDBMS学習・設計計画書（AI引き継ぎ仕様書）
+# Go言語による自作RDBMS学習・設計計画書（最新版）
 
-本ドキュメントは、Go言語を用いてリレーショナルデータベース管理システム（RDBMS）の内部仕組み（ストレージ、インデックス、実行エンジン、並行制御など）を**深く理解すること**を目的とした学習・設計計画書です。
-
-AIチャットのセッションが変わった際や、他のAIにプロジェクトを引き継ぐ際は、本ドキュメントの内容および後述のプロンプトテンプレートをご活用ください。
+本ドキュメントは、Go言語を用いてリレーショナルデータベース管理システム（RDBMS）の内部仕組みを段階的にハンズオン形式で深く理解していくための最新学習・設計計画書です。
 
 ---
 
-## ⚠️ 本プロジェクトの最重要方針（学習・理解目的）
+## ⚠️ 最重要方針（ハンズオン＆ディープダイブ）
 
-- **完全なコードの自動生成・一括記述は望みません。**
-- 目的は「動作するプロダクトを全自動で作ること」ではなく、**「RDBMSの内部アルゴリズムやデータ構造をひとつずつ噛み砕いて理解すること」** です。
-- AIには以下の対応を求めます：
-  1. 概念・アルゴリズム・データ構造のわかりやすい解説
-  2. 設計のトレードオフや「なぜその構造にするのか」の理由の説明
-  3. 核心部分に絞った最小限のコード例・インターフェース定義の提示（ハンズオン形式）
-  4. 自分でコードを書くためのヒントや課題（実装の手引き）の提示
+- **完全なコードの自動生成・一括記述は行いません。**
+- 目的は「RDBMSの内部アルゴリズムやデータ構造をひとつずつ噛み砕いて自力で実装・理解すること」です。
+- AIの役割：
+  1. 仕様・インターフェース・要件の提示（ユーザーのリクエストに応じてヒントは最小限に調整）
+  2. 実装コードのレビューおよびバグ／境界値テストの解説
+  3. テストコードの提示と検証サポート
 
 ---
 
-## 1. AIセッション引き継ぎ用コピペテンプレート
+## 1. 最新の学習進捗ステータス
 
-新しいAIチャットセッションを開始する際は、以下のテキストをコピー＆ペーストしてコンテキストを同期してください。
+* **言語 / モジュール名**: Go (1.22+) / `GostgreSQL` (`gostgresql`)
+* **現在のステータス**: **Phase 4（抽象化・カタログ・実行エンジン）進行中**
+  * **Phase 1 (完了)**: 最小単一ファイルI/O
+  * **Phase 2 (完了)**: 4KB固定長 `Page`（Slotted Page構造） & `BufferPoolManager`（Fetch/Unpin/Flush/Evict/PinCount管理）
+  * **Phase 4-1 (完了)**: カラム・型システム（`Value`, `Column`, `Schema`）および `Tuple` の可変長シリアライズ／デシリアライズ
+  * **Phase 4-2 (完了)**: `Catalog`（テーブル名・`Schema`・`FirstPageID` を管理するメタデータ機構）
+  * **Phase 4-3 (次回)**: `TableHeap` & `RID`（マルチページに跨る `InsertTuple` / `SelectAll` 走査の実装）
+
+---
+
+## 2. 実装済みパッケージ構造（Project Structure）
 
 ```text
-Go言語でRDBMSの仕組みを理解するための学習プロジェクトを進めています。
-
-【重要】
-このプロジェクトの目的はコードの全自動作成ではなく「RDBMSの内部実装を深く理解すること」です。
-コードを全て書くのではなく、概念の解説、データ構造の可視化、設計の理由、核心となる最小限のコード例やヒントを提示してください。
-
-【現在のステータス】
-・学習テーマ: Phase [ X ] （例: Phase 2 ページ構造 & バッファプールマネージャー）
-・理解できたこと: [ 直近で理解・実装確認した概念 ]
-- 現在取り組んでいること: [ 今理解したい概念や疑問点 ]
-
-【プロジェクトの基本方針・アーキテクチャ】
-・言語: Go (1.22+) / 標準ライブラリ中心
-・構造: Layered & Modular Design
-  - pkg/storage: DiskManager, Page (Slotted Page), BufferPoolManager
-  - pkg/index: B+ Tree
-  - pkg/parser: Lexer, Parser, AST
-  - pkg/execution: Executor (Volcano Iterator Pattern)
-  - pkg/concurrency: WAL, LockManager (2PL)
-
-設計書に準拠して進めています。現在のテーマ [ 具体的な質問・学習したい概念 ] について解説をお願いします。
-```
-
----
-
-## 2. 推奨ディレクトリ構造（Project Structure）
-
-Goのパッケージ構造を明確に分け、レイヤー間の依存関係が一方向に流れるように設計します。
-
-```text
-godb/
-├── cmd/
-│   └── godb-cli/        # REPL・CLIエントリーポイント (main.go)
+GostgreSQL/
 ├── pkg/
-│   ├── storage/         # 【Layer 1 & 2】ディスク・バッファプール・ページ管理
-│   │   ├── disk.go      # DiskManager (ファイルへのブロックRead/Write)
-│   │   ├── page.go      # Page / Slotted-Page 構造定義
-│   │   └── buffer.go    # BufferPoolManager (Clock/LRUキャッシュ管理)
-│   ├── index/           # 【Layer 3】インデックス構造
-│   │   ├── btree.go     # B+ Tree ノード / 挿入・分割(Split)・検索
-│   │   └── node.go      # リーフノード・内部ノード構造
-│   ├── parser/          # 【Layer 4】SQL解析
-│   │   ├── lexer.go     # 字句解析 (Tokenization)
-│   │   ├── parser.go    # 構文解析 (AST生成)
-│   │   └── ast.go       # 抽象構文木 (AST) 定義
-│   ├── execution/       # 【Layer 5】クエリ実行エンジン
-│   │   ├── executor.go  # Volcano (Iterator) インタフェース定義
-│   │   ├── seq_scan.go  # テーブルフルスキャン
-│   │   ├── index_scan.go# インデックススキャン
-│   │   └── filter.go    # WHERE条件判定
-│   └── concurrency/     # 【Layer 6】トランザクション & WAL
-│       ├── log.go       # Write-Ahead Logging (WAL)
-│       └── lock.go      # ロックマネージャー (2PL: 二相ロック)
-├── go.mod
-└── README.md
+│   ├── storage/         # 【ストレージレイヤー】
+│   │   ├── disk.go      # DiskManager (ReadPage / WritePage: 4KB I/O)
+│   │   ├── page.go      # Slotted Page (ヘッダー、スロット配列、Get/SetTuple)
+│   │   ├── page_test.go
+│   │   ├── buffer_pool.go # BufferPoolManager (Frame, PageTable, PinCount, Eviction)
+│   │   └── buffer_pool_test.go
+│   └── catalog/         # 【カタログ・データ表現レイヤー】
+│       ├── tuple.go     # TypeID, Value, Column, Schema, Tuple (Serialize/Deserialize)
+│       ├── tuple_test.go
+│       ├── catalog.go   # TableMetadata, Catalog (CreateTable, GetTable)
+│       └── catalog_test.go
+
 ```
 
 ---
 
-## 3. 実装・学習ロードマップ（全6フェーズ）
+## 3. 実装・学習ロードマップ（全6フェーズ最新版）
 
-| フェーズ | 学習・テーマ | 理解すべき核心概念 | AIに求める役割 |
-| :--- | :--- | :--- | :--- |
-| **Phase 1** | **最小REPL & 単一ファイルI/O** | バイトエンコーディング、ファイルヘッダー、末尾追記の仕組み | メタコマンド処理の構造解説・最小バイト変換例の提示 |
-| **Phase 2** | **ページ構造 & バッファプール** | Slotted Page構造、ページヘッダー、LRU/Clock退避アルゴリズム | ページ内メモリ配置図の解説、キャッシュ制御ロジックの提示 |
-| **Phase 3** | **B+ Tree インデックス** | 内部ノードとリーフノードの違い、$O(\log N)$ 探索、ノード分割（Split） | 分割アルゴリズムの図解、ポインタ追跡の仕組みの解説 |
-| **Phase 4** | **SQLパーサー (Lexer / AST)** | 字句解析（Tokenization）、再帰降下構文解析、抽象構文木（AST） | トークン分離とAST木構造の視覚的解説 |
-| **Phase 5** | **Volcano実行エンジン** | Iterator Pattern (Init/Next/Close)、パイプライン処理 | 各ノードがデータを1行ずつたぐり寄せる流れの解説 |
-| **Phase 6** | **WAL & トランザクション** | Write-Ahead Logging、2PL（二相ロック）、ARIESリカバリアルゴリズム | ACID特性を保つログ構造・ロック昇格・Undo/Redoの概念解説 |
+当初の計画に「Phase 4: データ抽象化＆カタログ」をストレージと実行エンジンの繋ぎ込みとして明確に組み込みました。
+
+| フェーズ | テーマ | 状態 | 理解・実装した核心概念 |
+| --- | --- | --- | --- |
+| **Phase 1** | **単一ファイルI/O** | **済** | バイナリエンコーディング、ディスク直接読み書き |
+| **Phase 2** | **ページ構造 & バッファプール** | **済** | Slotted Pageヘッダー設計、可変長スロット管理、BufferPoolManager（PinCount, Dirty, Evict, Flush） |
+| **Phase 4-1** | **型システム & タプル抽象化** | **済** | `Value`, `Column`, `Schema`, `Tuple` の可変長バイト列化（Serialize/Deserialize） |
+| **Phase 4-2** | **カタログマネージャー** | **済** | `TableMetadata`, `Catalog`（テーブル名、スキーマ、`FirstPageID` のメモリ管理） |
+| **Phase 4-3** | **マルチページ走査 (TableHeap)** | **次回** | `RID` (PageID+SlotID)、複数ページに跨る `InsertTuple` と全件走査（Table Scan） |
+| **Phase 3** | **B+ Tree インデックス** | 未 | 内部ノード/リーフノード、$O(\log N)$ 探索、ノード分割（Split）、RID参照 |
+| **Phase 5** | **Volcano実行エンジン & SQL** | 未 | Lexer/Parser, Volcano Iterator (`Init`/`Next`/`Close`), SeqScan/Filter |
+| **Phase 6** | **WAL & トランザクション** | 未 | Write-Ahead Logging (WAL), ARIES復元, 2PL（二相ロック） |
 
 ---
 
-## 4. 各フェーズの学習・理解ポイント仕様
+## 4. 学習進捗チェックリスト
 
-### Phase 1: 最小REPL & 単一ファイルI/O
-- **理解のポイント**: メモリ上の構造体をどのようにバイト列（バイナリ）に落とし込んでファイルに書き込むか。
-- **学習内容**: `encoding/binary` の使い方、固定長レコードと可変長レコードのメリット・デメリット。
+* [x] **Phase 1: バイナリ保存の理解**
+* [x] **Phase 2: Slotted Page & バッファプールの実装**
+* [x] 4KB固定長Slotted Pageの可変長データ詰め込み・復元
+* [x] BufferPoolManagerによるキャッシュ制御とDirtyページの自動Flush / Eviction
 
-### Phase 2: ページ構造 & バッファプールマネージャー
-- **理解のポイント**: ディスクI/Oは低速なため、なぜ「4KB固定ページ」と「バッファプール（メモリキャッシュ）」が必要なのか。
-- **学習内容**:
-  - **Slotted Page構造**: 1つのページ内でレコードを削除・挿入したときにフラグメンテーションを防ぐヘッダー設計。
-  - **BufferPoolManager**: メモリ上限に達した際に「どのページをディスクに戻すか（Dirty Page）」を決めるアルゴリズム。
 
-### Phase 3: B+ Tree インデックス
-- **理解のポイント**: B TreeとB+ Treeの違い（リーフノードにのみ実データ/ポインタを持ち、リーフ間が双方向リストでつながっている理由）。
-- **学習内容**: ノードが満杯になった時の「Split（分割）」と親ノードへのキーの引き上げ（Promote）の仕組み。
+* [x] **Phase 4-1: タプルの抽象化**
+* [x] 固定長（`Int32`）および可変長（`Varchar`）のバイトエンコード／デコード
+* [x] シリアライズされた `Tuple` の Slotted Page への保存・復元
 
-### Phase 4: SQLパーサー
-- **理解のポイント**: 人間が書いたテキスト（SQL）が、コンピューターが理解できる抽象構文木（AST）に変換されるプロセス。
-- **学習内容**: Lexer（字句解析器）によるトークン化と、Parser（構文解析器）の文法チェック。
 
-### Phase 5: Volcano型 クエリ実行エンジン
-- **理解のポイント**: 全データを一括でメモリに載せるのではなく、`Next()` 呼び出しで1行ずつストリーミング処理する理由。
-- **学習内容**:
-```go
-type Executor interface {
-    Init() error
-    Next() (*Tuple, error) // nil, io.EOF で終了
-    Close() error
-}
+* [x] **Phase 4-2: カタログ管理**
+* [x] テーブル定義（`Schema`）と初期ページ（`FirstPageID`）の対応付け
+
+
+* [ ] **Phase 4-3: TableHeap の実装（次）**
+* [ ] ページ跨ぎのタプル追加と `RID` の発行
+* [ ] 全件走査（Table Scan）
+
+
+* [ ] **Phase 3: B+ Tree インデックスの実装**
+* [ ] **Phase 5: Volcano型 実行エンジンの実装**
+* [ ] **Phase 6: WAL & トランザクションの実装**
+
+---
+
+## 5. AI引き継ぎ用プロンプト
+
+```text
+Go言語で自作RDBMS（GostgreSQL）を構築するプロジェクトを進めています。
+
+【基本方針】
+・コードの一括全自動生成は望みません。ハンズオン形式で仕様・課題を提示してください。
+・ユーザーの要望に合わせて「ヒントは最小限」で進行します。
+
+【現在の進捗】
+・Phase 2（Slotted Page & BufferPoolManager）完了
+・Phase 4-1（Value/Column/Schema/Tuple の Serialize/Deserialize）完了
+・Phase 4-2（Catalog / TableMetadata によるテーブル作成・管理）完了
+・次回のテーマ: Phase 4-3「TableHeap (RID / ページ跨ぎのInsertTuple / SelectAll)」
+
+設計書に沿って、Phase 4-3 の実装を進めてください。
 ```
-`FilterExecutor` が `SeqScanExecutor` の `Next()` を呼び出すパイプライン構成の理解。
-
-### Phase 6: WAL & トランザクション (ACID)
-- **理解のポイント**: プロセスが突然クラッシュしても、データを絶対に壊さない（原子性・耐久性）仕組み。
-- **学習内容**:
-  - **WAL (Write-Ahead Logging)**: データベース本体を書き換える前に、必ず変更ログをディスクに書く理由。
-  - **2PL (二相ロック)**: 読み書きの整合性を保つための Lock / Unlock 段階のルール。
-
----
-
-## 5. 学習進捗チェックリスト
-
-各概念を「他人に説明できるレベルで理解できたか」「最小限のコードを自力で書けたか」を基準にチェックしてください。
-
-- [ ] **Phase 1: REPL & バイナリ保存の理解**  
-  - 構造体とバイナリの相互変換ロジックを理解し、手元で動かせた
-- [ ] **Phase 2: Slotted Page & バッファプールの理解**  
-  - ページヘッダーの役割と、LRU/Clockキャッシュによるページの入れ替えロジックを理解した
-- [ ] **Phase 3: B+ Tree の探索と分割の理解**  
-  - 内部ノードとリーフノードの構造の違い、Split発生時のノード再編ロジックを理解した
-- [ ] **Phase 4: SQL Parser & AST の理解**  
-  - SQLがどのようにトークン化され、AST（抽象構文木）として表現されるか理解した
-- [ ] **Phase 5: Volcano Iterator パターンの理解**  
-  - 親ノードが子ノードの `Next()` を呼んで1行ずつ処理するパイプラインの流れを理解した
-- [ ] **Phase 6: WAL & 2PL トランザクションの理解**  
-  - クラッシュ時にWALを使って復元（Redo/Undo）する仕組みと二相ロックのルールを理解した

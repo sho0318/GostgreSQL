@@ -63,3 +63,62 @@ func TestSlottedPage_FullPage(t *testing.T) {
 		t.Error("Expected error when adding data that exceeds page capacity, got nil")
 	}
 }
+
+func TestSlottedPage_RejectsOversizedTuple(t *testing.T) {
+    page := NewPage(0)
+    before := page.Data
+
+    _, err := page.AddTuple(make([]byte, 65536))
+    if err != ErrPageFull {
+        t.Fatalf("AddTuple error = %v, want ErrPageFull", err)
+    }
+    if page.Data != before {
+        t.Error("page changed after rejected insert")
+    }
+}
+
+func TestSlottedPage_NextPage(t *testing.T) {
+    tests := []struct {
+        name string
+        id   PageID
+    }{
+        {"page ID 0", 0},
+        {"nonzero page ID", 0x12345678},
+    }
+
+    for _, tt := range tests {
+        t.Run(tt.name, func(t *testing.T) {
+            page := NewPage(5)
+
+            if page.GetHeader().HasNextPage {
+                t.Fatal("new page should not have a next page")
+            }
+
+            header := page.GetHeader()
+            header.HasNextPage = true
+            header.NextPageID = tt.id
+            page.SetHeader(header)
+
+            got := page.GetHeader()
+            if !got.HasNextPage || got.NextPageID != tt.id {
+                t.Fatalf("next page = (%v, %d), want (true, %d)",
+                    got.HasNextPage, got.NextPageID, tt.id)
+            }
+
+            if _, err := page.AddTuple([]byte("hello")); err != nil {
+                t.Fatal(err)
+            }
+
+            got = page.GetHeader()
+            if !got.HasNextPage || got.NextPageID != tt.id {
+                t.Fatalf("next page changed after insert: %+v", got)
+            }
+
+            got.HasNextPage = false
+            page.SetHeader(got)
+            if page.GetHeader().HasNextPage {
+                t.Fatal("next page flag should be cleared")
+            }
+        })
+    }
+}

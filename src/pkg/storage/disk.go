@@ -3,7 +3,13 @@ package storage
 import (
 	"encoding/binary"
 	"io"
+	"math"
 	"os"
+	"errors"
+)
+
+var (
+	ErrOverflowPageId = errors.New("page ID exceeds maximum value")
 )
 
 const (
@@ -48,6 +54,7 @@ func DeserializeUser(buf []byte) *User {
 
 type DiskManager struct {
 	file *os.File
+	nextAllocatePageID int64
 }
 
 // DiskManagerの初期化処理
@@ -56,7 +63,25 @@ func NewDiskManager(dbPath string) (*DiskManager, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &DiskManager{file: file}, nil
+
+	info, err := file.Stat()
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+
+	numPages := info.Size() / PageSize
+	if info.Size()%PageSize != 0 {
+		numPages++
+	}
+	if numPages > int64(math.MaxUint32)+1 {
+		return nil, errors.Join(ErrOverflowPageId, file.Close())
+	}
+
+	dm := &DiskManager{
+		file: file,
+		nextAllocatePageID: int64(numPages),
+	}
+	return dm, nil
 }
 
 // DiskManagerの終了処理
@@ -129,4 +154,16 @@ func (dm *DiskManager) WritePage(page *Page) error {
 
 	_, err = dm.file.Write(page.Data[:])
 	return err
+}
+
+// 新規のページIDを割り当てる
+func (dm *DiskManager) AllocatePage() (PageID, error) {
+	pageID := dm.nextAllocatePageID
+
+	if pageID > math.MaxUint32 {
+		return 0, ErrOverflowPageId
+	}
+
+	dm.nextAllocatePageID += 1
+	return PageID(pageID), nil
 }
