@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"text/tabwriter"
 )
 
 const (
@@ -106,29 +105,8 @@ func main() {
 				continue
 			}
 
-			w := tabwriter.NewWriter(os.Stdout, 0, 4, 1, ' ', 0)
-
-			for _, column := range table.Schema.Columns {
-				fmt.Fprintf(w, "| %s\t", column.Name)
-			}
-			fmt.Fprintln(w, "|")
-
-			for _, tuple := range tuples {
-				for i, column := range table.Schema.Columns {
-					value := tuple.Values[i]
-
-					switch column.ValueType {
-					case catalog.TypeInt32:
-						fmt.Fprintf(w, "| %d\t", value.Int)
-					case catalog.TypeVarchar:
-						fmt.Fprintf(w, "| %s\t", value.Str)
-					}
-				}
-				fmt.Fprintln(w, "|")
-			}
-
-			if err := w.Flush(); err != nil {
-				fmt.Printf("Error displaying tuples: %v\n", err)
+			if err := printTable(os.Stdout, table.Schema, tuples); err != nil {
+    			fmt.Printf("Error displaying tuples: %v\n", err)
 			}
 			
 		default:
