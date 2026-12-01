@@ -83,7 +83,7 @@ GostgreSQL/
 
 
 * [ ] **Phase 4-3: TableHeap の実装（次）**
-* [ ] ページ跨ぎのタプル追加と `RID` の発行
+* [x] ページ跨ぎのタプル追加と `RID` の発行
 * [ ] 全件走査（Table Scan）
 
 
