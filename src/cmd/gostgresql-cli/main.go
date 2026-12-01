@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"text/tabwriter"
 )
 
 const (
@@ -77,13 +78,13 @@ func main() {
 
 		switch command {
 		case "insert":
-			tuple, err := catalog.ParseTuple(parts[1:], schema)
+			tuple, err := catalog.ParseTuple(parts[1:], table.Schema)
 			if err != nil {
 				fmt.Printf("Error parsing data: %v\n", err)
 				continue
 			}
 
-			buf := tuple.Serialize(schema)
+			buf := tuple.Serialize(table.Schema)
 			_, err = tableHeap.InsertTuple(buf)
 			if err != nil {
 				fmt.Printf("Error failed to write record: %v\n", err)
@@ -93,25 +94,43 @@ func main() {
 			fmt.Println("Executed.")
 
 		case "select":
-			recordsNumber, err := dm.NumRecords()
+			rows, err := tableHeap.SelectAll()
 			if err != nil {
-				fmt.Printf("Error counting records: %v\n", err)
+				fmt.Printf("Error selecting tuples: %v\n", err)
 				continue
 			}
 
-			fmt.Printf("| %-10s | %-20s | %-40s |\n", "ID", "UserName", "Email")
-			fmt.Println("| ---------- | -------------------- | ---------------------------------------- |")
-			
-			for i := 0; i < recordsNumber; i++ {
-				buf, err := dm.ReadRecord(i)
-				if err != nil {
-					fmt.Printf("Error reading index %d record: %v\n", i, err)
-					continue
-				}
-
-				user := storage.DeserializeUser(buf)
-				fmt.Printf("| %-10d | %-20s | %-40s |\n", user.ID, user.Username, user.Email)
+			tuples, err := catalog.DeserializeTuples(rows, table.Schema)
+			if err != nil {
+				fmt.Printf("Error decoding tuples: %v\n", err)
+				continue
 			}
+
+			w := tabwriter.NewWriter(os.Stdout, 0, 4, 1, ' ', 0)
+
+			for _, column := range table.Schema.Columns {
+				fmt.Fprintf(w, "| %s\t", column.Name)
+			}
+			fmt.Fprintln(w, "|")
+
+			for _, tuple := range tuples {
+				for i, column := range table.Schema.Columns {
+					value := tuple.Values[i]
+
+					switch column.ValueType {
+					case catalog.TypeInt32:
+						fmt.Fprintf(w, "| %d\t", value.Int)
+					case catalog.TypeVarchar:
+						fmt.Fprintf(w, "| %s\t", value.Str)
+					}
+				}
+				fmt.Fprintln(w, "|")
+			}
+
+			if err := w.Flush(); err != nil {
+				fmt.Printf("Error displaying tuples: %v\n", err)
+			}
+			
 		default:
 			fmt.Printf("Unrecognized command: '%s'\n", command)
 		}

@@ -57,6 +57,19 @@ func (t *Tuple) Serialize(schema *Schema) []byte {
 	return buf.Bytes()
 }
 
+func DeserializeTuples(dataList [][]byte, schema *Schema) ([]*Tuple, error) {
+	var tuples []*Tuple
+	for _, data := range dataList {
+		tuple, err := DeserializeTuple(data, schema)
+		if err != nil {
+			return nil, err
+		}
+
+		tuples = append(tuples, tuple)
+	}
+	return tuples, nil
+}
+
 // バイト列からTupleへデシリアライズする処理
 func DeserializeTuple(data []byte, schema *Schema) (*Tuple, error) {
 	reader := bytes.NewReader(data)
