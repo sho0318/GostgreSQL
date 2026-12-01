@@ -246,3 +246,68 @@ func TestTableHeapRejectsOversizedTuple(t *testing.T) {
 		})
 	}
 }
+
+func TestTableHeapSelectAll(t *testing.T) {
+    maxTupleSize := PageSize - PageHeaderSize - PageSlotSize
+
+    tests := []struct {
+        name string
+        rows [][]byte
+    }{
+        {
+            name: "empty",
+        },
+        {
+            name: "single page",
+            rows: [][]byte{
+                []byte("Alice"),
+                {}, // 空データも1件として扱う。
+                []byte("Bob"),
+            },
+        },
+        {
+            name: "multiple pages",
+            rows: [][]byte{
+                bytes.Repeat([]byte("a"), maxTupleSize),
+                bytes.Repeat([]byte("b"), maxTupleSize),
+                bytes.Repeat([]byte("c"), maxTupleSize),
+            },
+        },
+    }
+
+    for _, tt := range tests {
+        t.Run(tt.name, func(t *testing.T) {
+            heap, bpm := newTestTableHeap(t)
+
+            for i, row := range tt.rows {
+                if _, err := heap.InsertTuple(row); err != nil {
+                    t.Fatalf("InsertTuple(%d): %v", i, err)
+                }
+            }
+
+            // 再走査でも同じ結果になることを確認する。
+            for scan := 0; scan < 2; scan++ {
+                got, err := heap.SelectAll()
+                if err != nil {
+                    t.Fatalf("SelectAll scan %d: %v", scan, err)
+                }
+                if len(got) != len(tt.rows) {
+                    t.Fatalf("row count = %d, want %d",
+                        len(got), len(tt.rows))
+                }
+
+                for i, want := range tt.rows {
+                    if !bytes.Equal(got[i], want) {
+                        t.Errorf("scan %d: row %d differs", scan, i)
+                    }
+                }
+            }
+
+            // プールサイズ1でも別ページを作れれば、
+            // 走査した最後のページもUnpinされている。
+            if _, err := bpm.NewPage(); err != nil {
+                t.Fatalf("page not released after SelectAll: %v", err)
+            }
+        })
+    }
+}

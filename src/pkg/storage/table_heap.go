@@ -106,3 +106,40 @@ func (th *TableHeap) appendNewPage(currentPageID PageID) (PageID, error) {
 
 	return newPage.ID, nil
 }
+
+func (th *TableHeap) SelectAll() ([][]byte, error) {
+	var dataList [][]byte
+
+	page, err := th.bpm.FetchPage(th.FirstPageID)
+	if err != nil {
+		return nil, err
+	}
+
+	for {
+		numSlots := page.GetHeader().NumSlots
+		for i := range numSlots {
+			slot := page.GetSlot(i)
+			data := page.GetData(slot)
+			dataList = append(dataList, data)
+		}
+
+		hasNextPage := page.GetHeader().HasNextPage
+		nextPageId := page.GetHeader().NextPageID
+
+		err := th.bpm.UnpinPage(page.ID, false)
+		if err != nil {
+			return nil, err
+		}
+
+		if !hasNextPage {
+			break
+		}
+
+		page, err = th.bpm.FetchPage(nextPageId)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return dataList, nil
+}

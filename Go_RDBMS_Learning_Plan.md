@@ -82,9 +82,9 @@ GostgreSQL/
 * [x] テーブル定義（`Schema`）と初期ページ（`FirstPageID`）の対応付け
 
 
-* [ ] **Phase 4-3: TableHeap の実装（次）**
+* [x] **Phase 4-3: TableHeap の実装（次）**
 * [x] ページ跨ぎのタプル追加と `RID` の発行
-* [ ] 全件走査（Table Scan）
+* [x] 全件走査（Table Scan）
 
 
 * [ ] **Phase 3: B+ Tree インデックスの実装**

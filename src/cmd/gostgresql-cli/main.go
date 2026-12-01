@@ -1,13 +1,38 @@
 package main
 
 import (
+	"GostgreSQL/pkg/catalog"
 	"GostgreSQL/pkg/storage"
 	"bufio"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 )
+
+const (
+	BufferPoolSize = 5
+)
+
+func createSchema() *catalog.Schema {
+	return &catalog.Schema{
+        Columns: []*catalog.Column{
+            {
+                Name:      "id",
+                ValueType: catalog.TypeInt32,
+            },
+            {
+                Name:      "username",
+                ValueType: catalog.TypeVarchar,
+                Length:    32,
+            },
+            {
+                Name:      "email",
+                ValueType: catalog.TypeVarchar,
+                Length:    255,
+            },
+        },
+    }
+}
 
 func main() {
 	dm, err := storage.NewDiskManager("gostgresql.db")
@@ -16,6 +41,18 @@ func main() {
 		return
 	}
 	defer dm.Close()
+
+	bpm := storage.NewBufferPoolManager(BufferPoolSize, dm)
+
+	schema := createSchema()
+	c := catalog.NewCatalog(bpm)
+	table, err := c.CreateTable("users", schema)
+	if err != nil {
+		fmt.Printf("Error creating table: %v\n", err)
+		return
+	}
+
+	tableHeap := storage.NewTableHeap(bpm, table.FirstPageID)
 
 	scanner := bufio.NewScanner(os.Stdin)
 
@@ -40,25 +77,14 @@ func main() {
 
 		switch command {
 		case "insert":
-			if len(parts) < 4 {
-				fmt.Println("Usage: insert <id> <username> <email>")
-				continue
-			}
-
-			idParsed, err := strconv.ParseUint(parts[1], 10, 32)
+			tuple, err := catalog.ParseTuple(parts[1:], schema)
 			if err != nil {
-				fmt.Println("Invalid ID")
+				fmt.Printf("Error parsing data: %v\n", err)
 				continue
 			}
 
-			user := &storage.User{
-				ID:       uint32(idParsed),
-				Username: parts[2],
-				Email:    parts[3],
-			}
-
-			buf := storage.SerializeUser(user)
-			err = dm.WriteRecord(buf)
+			buf := tuple.Serialize(schema)
+			_, err = tableHeap.InsertTuple(buf)
 			if err != nil {
 				fmt.Printf("Error failed to write record: %v\n", err)
 				continue

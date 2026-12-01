@@ -3,13 +3,21 @@ package catalog
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"io"
+	"strconv"
 )
 type ValueTypeEnum int
 
 const (
 	TypeVarchar ValueTypeEnum = iota
 	TypeInt32
+)
+
+var (
+	ErrInvalidColumnCount = errors.New("Invalid column count")
+	ErrInvalidStringLength = errors.New("Invalid string length")
 )
 
 type Value struct {
@@ -82,6 +90,43 @@ func DeserializeTuple(data []byte, schema *Schema) (*Tuple, error) {
 				Str:       string(strBytes),
 			})
 		}
+	}
+
+	return &Tuple{Values: values}, nil
+}
+
+func ParseTuple(strValues []string, schema *Schema) (*Tuple, error) {
+	if len(strValues) != len(schema.Columns) {
+		return nil, ErrInvalidColumnCount
+	}
+
+	var values []*Value
+	for idx, strValue := range strValues {
+		column := schema.Columns[idx]
+
+		var value *Value
+		switch column.ValueType {
+		case TypeInt32:
+			parsed, err := strconv.ParseInt(strValue, 10, 32)
+			if err != nil {
+				return nil, fmt.Errorf("invalid int32 value %q: %w", strValue, err)
+			}
+
+			value = &Value {
+				ValueType: TypeInt32,
+				Int: int32(parsed),
+			}
+		case TypeVarchar:
+			if len(strValue) > int(column.Length) {
+				return nil, ErrInvalidStringLength
+			}
+			value = &Value {
+				ValueType: TypeVarchar,
+				Str: strValue,
+			}
+		}
+
+		values = append(values, value)
 	}
 
 	return &Tuple{Values: values}, nil
